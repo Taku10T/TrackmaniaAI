@@ -138,6 +138,31 @@ python verify_input.py --method keybd_event  # experimental legacy fallback path
 `applied=True` means `SendInput` accepted the event into the focused TMNF
 window; confirm the car actually responds by watching the game.
 
+## Live Driving Loop (thin, stable-control proof only)
+
+`live_drive_loop.py` is the thinnest continuous control loop: it sends repeated
+actions at a fixed tick rate, keeps TMNF focused, captures an observation each
+step, logs every tick to `logs/live_drive/*.jsonl`, and shuts down cleanly
+(releasing all keys) after a duration, the global stop key (default **F12**), or
+Ctrl+C. It does **no** policy learning, attempt memory, or driving optimization.
+
+```powershell
+python live_drive_loop.py --no-input --duration 4        # loop mechanics only, no driving
+python live_drive_loop.py --duration 4                    # hold throttle ~4s
+python live_drive_loop.py --pattern throttle_steer --duration 6  # throttle + steer pulses
+python live_drive_loop.py --tick-rate 20 --duration 5     # set control tick rate
+```
+
+Notes:
+- The stop key (F12) is polled via `GetAsyncKeyState`, so it works even while
+  TMNF (not the console) holds the foreground.
+- Per-tick PNG saving is **off** by default (it caps the tick rate); pass
+  `--save-frames` to opt in. With observation on every tick, ~17 Hz is the
+  practical rate on a typical host because the full-window screenshot
+  (`ImageGrab`) costs ~50 ms/tick.
+- Each JSONL record holds: timestamp, action, held/desired keys, focus state,
+  key-event result, frame delta, and the heuristic progress/stuck signals.
+
 ## Config Examples
 
 macOS local helper:
