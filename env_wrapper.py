@@ -39,6 +39,176 @@ def _is_macos() -> bool:
     return sys.platform == "darwin"
 
 
+# ---------------------------------------------------------------------------
+# Win32 keyboard input primitives (SendInput).
+#
+# These ctypes structures must match the real Win32 INPUT layout exactly. On
+# 64-bit Python the INPUT union is sized by its largest member (MOUSEINPUT),
+# so sizeof(INPUT) == 40. The original code declared the union with only
+# KEYBDINPUT, producing sizeof(INPUT) == 32; SendInput then rejected the call
+# with GetLastError() == 87 (ERROR_INVALID_PARAMETER) and returned 0. That was
+# the root cause of "SendInput key down failed for 38".
+#
+# We also send by hardware SCAN CODE (KEYEVENTF_SCANCODE) rather than virtual
+# key, because TMNF reads the keyboard through DirectInput, which keys off scan
+# codes. Arrow keys are extended keys, so KEYEVENTF_EXTENDEDKEY is also set.
+#
+# Defining these on non-Windows is harmless; no WinDLL is loaded until input
+# is actually sent.
+# ---------------------------------------------------------------------------
+
+_ULONG_PTR = ctypes.c_size_t
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", _ULONG_PTR),
+    ]
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", wintypes.WORD),
+        ("wScan", wintypes.WORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", _ULONG_PTR),
+    ]
+
+
+class _HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [
+        ("uMsg", wintypes.DWORD),
+        ("wParamL", wintypes.WORD),
+        ("wParamH", wintypes.WORD),
+    ]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT), ("hi", _HARDWAREINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    _fields_ = [("type", wintypes.DWORD), ("union", _INPUTUNION)]
+
+
+_INPUT_KEYBOARD = 1
+_KEYEVENTF_EXTENDEDKEY = 0x0001
+_KEYEVENTF_KEYUP = 0x0002
+_KEYEVENTF_SCANCODE = 0x0008
+_MAPVK_VK_TO_VSC = 0
+
+# Virtual keys that live in the extended block (arrow / navigation cluster).
+# The four arrow keys TMNF uses for steering/throttle/brake are all extended.
+_EXTENDED_VKS = frozenset({0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E})
+
+_VK_NAMES = {
+    0x25: "VK_LEFT",
+    0x26: "VK_UP",
+    0x27: "VK_RIGHT",
+    0x28: "VK_DOWN",
+    0x0D: "VK_RETURN",
+    0x1B: "VK_ESCAPE",
+    0x20: "VK_SPACE",
+    0x08: "VK_BACK",
+    0x09: "VK_TAB",
+    0x2E: "VK_DELETE",
+}
+
+
+def _vk_name(vk: int) -> str:
+    return _VK_NAMES.get(int(vk), f"VK_0x{int(vk):02X}")
+
+
+def _win_user32() -> Any:
+    """Return a user32 handle with the input-related prototypes configured.
+
+    Setting argtypes/restype is required so 64-bit pointers/handles are not
+    silently truncated by ctypes' default ``c_int`` assumption.
+    """
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int)
+    user32.SendInput.restype = wintypes.UINT
+    user32.MapVirtualKeyW.argtypes = (wintypes.UINT, wintypes.UINT)
+    user32.MapVirtualKeyW.restype = wintypes.UINT
+    user32.keybd_event.argtypes = (wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, _ULONG_PTR)
+    user32.keybd_event.restype = None
+    return user32
+
+
+def _win_send_key(
+    user32: Any,
+    vk: int,
+    key_up: bool,
+    use_scancode: bool = True,
+    method: str = "sendinput",
+) -> Dict[str, Any]:
+    """Send one key event and return a detailed diagnostics dict (never raises).
+
+    Keys reported: name, vk, scan, extended, flags, method, sendinput_return,
+    last_error, ok. ``method`` may be ``"sendinput"`` (default) or
+    ``"keybd_event"`` (experimental fallback, see WindowsScreenKeyboardBackend).
+    """
+    vk = int(vk)
+    name = _vk_name(vk)
+    scan = int(user32.MapVirtualKeyW(vk, _MAPVK_VK_TO_VSC))
+    extended = vk in _EXTENDED_VKS
+
+    flags = 0
+    if extended:
+        flags |= _KEYEVENTF_EXTENDEDKEY
+    if use_scancode:
+        flags |= _KEYEVENTF_SCANCODE
+    if key_up:
+        flags |= _KEYEVENTF_KEYUP
+
+    diag: Dict[str, Any] = {
+        "name": name,
+        "vk": vk,
+        "scan": scan,
+        "extended": extended,
+        "flags": flags,
+        "key_up": bool(key_up),
+        "method": method,
+    }
+
+    if method == "keybd_event":
+        # Experimental fallback: the legacy keybd_event API. It returns void and
+        # does not report success, so "ok" only means the call did not raise.
+        ctypes.set_last_error(0)
+        try:
+            user32.keybd_event(vk & 0xFF, scan & 0xFF, flags, 0)
+        except OSError as exc:  # pragma: no cover - defensive
+            diag.update({"sendinput_return": None, "last_error": ctypes.get_last_error(), "ok": False, "error": str(exc)})
+            return diag
+        diag.update({"sendinput_return": None, "last_error": ctypes.get_last_error(), "ok": True})
+        return diag
+
+    w_vk = 0 if use_scancode else vk
+    w_scan = scan if use_scancode else 0
+    event = _INPUT(
+        type=_INPUT_KEYBOARD,
+        union=_INPUTUNION(ki=_KEYBDINPUT(w_vk, w_scan, flags, 0, 0)),
+    )
+    ctypes.set_last_error(0)
+    sent = int(user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(_INPUT)))
+    last_error = ctypes.get_last_error()
+    diag.update(
+        {
+            "cbSize": ctypes.sizeof(_INPUT),
+            "sendinput_return": sent,
+            "last_error": last_error,
+            "ok": sent == 1,
+        }
+    )
+    return diag
+
+
 class GameBackend(Protocol):
     """Small interface every game interaction backend must expose."""
 
@@ -358,6 +528,10 @@ class WindowsScreenKeyboardBackend:
     This backend is practical but intentionally conservative. It does not use
     TMNF telemetry. Progress and stuck state are inferred from frame deltas until
     checkpoint/OCR or a better Windows signal is verified.
+
+    Keyboard injection uses Win32 SendInput with hardware scan codes by default.
+    Set ``keyboard.method: keybd_event`` to use the experimental legacy fallback
+    (the older keybd_event API) if SendInput proves unreliable on a given host.
     """
 
     name = "windows_screen_keyboard"
@@ -629,67 +803,202 @@ class WindowsScreenKeyboardBackend:
         keywords = [str(item).lower() for item in window_config.get("title_keywords", [])]
         return keywords or ["trackmania nations forever", "tmnf", "nations forever", "tmforever"]
 
+    def _foreground_hwnd(self) -> Optional[int]:
+        """Return the HWND that currently owns the foreground, or None."""
+        if not _is_windows():
+            return None
+        try:
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.GetForegroundWindow.restype = wintypes.HWND
+            fg = user32.GetForegroundWindow()
+        except OSError:
+            return None
+        return int(fg) if fg else 0
+
+    def _window_has_focus(self) -> Optional[bool]:
+        """True/False if we can compare, None if the window is unknown."""
+        if self.window_info is None:
+            return None
+        fg = self._foreground_hwnd()
+        if fg is None:
+            return None
+        return fg == int(self.window_info["hwnd"])
+
     def _focus_game_window(self) -> Dict[str, Any]:
         if self.window_info is None:
             return {"focused": False, "reason": "game window not found"}
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
         hwnd = int(self.window_info["hwnd"])
-        user32.ShowWindow(hwnd, 5)
-        result = bool(user32.SetForegroundWindow(hwnd))
-        if result:
-            time.sleep(float(self.config.get("keyboard", {}).get("focus_delay_seconds", 0.10)))
-            return {"focused": True}
-        return {"focused": False, "reason": "SetForegroundWindow failed"}
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.SystemParametersInfoW.argtypes = (
+            wintypes.UINT,
+            wintypes.UINT,
+            ctypes.c_void_p,
+            wintypes.UINT,
+        )
+        user32.SystemParametersInfoW.restype = wintypes.BOOL
+
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE: un-minimize without resizing
+
+        # Windows only honors SetForegroundWindow from the current foreground
+        # process. Three documented workarounds are combined here:
+        #   1. zero the foreground-lock timeout (SPI_SETFOREGROUNDLOCKTIMEOUT),
+        #   2. tap ALT, which clears the "no steal foreground" flag, and
+        #   3. attach our input queue to the foreground thread.
+        spi_get = 0x2000  # SPI_GETFOREGROUNDLOCKTIMEOUT
+        spi_set = 0x2001  # SPI_SETFOREGROUNDLOCKTIMEOUT
+        spif_sendchange = 0x2
+        prev_timeout = wintypes.DWORD(0)
+        user32.SystemParametersInfoW(spi_get, 0, ctypes.byref(prev_timeout), 0)
+        user32.SystemParametersInfoW(spi_set, 0, ctypes.c_void_p(0), spif_sendchange)
+
+        alt_user32 = _win_user32()
+        _win_send_key(alt_user32, 0x12, key_up=False)  # VK_MENU (ALT) down
+        _win_send_key(alt_user32, 0x12, key_up=True)   # VK_MENU (ALT) up
+
+        fg_hwnd = user32.GetForegroundWindow()
+        target_thread = int(user32.GetWindowThreadProcessId(hwnd, None))
+        fg_thread = int(user32.GetWindowThreadProcessId(fg_hwnd, None)) if fg_hwnd else 0
+        attached = False
+        if fg_thread and fg_thread != target_thread:
+            attached = bool(user32.AttachThreadInput(fg_thread, target_thread, True))
+        try:
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+            user32.SetFocus(hwnd)
+        finally:
+            if attached:
+                user32.AttachThreadInput(fg_thread, target_thread, False)
+
+        # Restore the previous foreground-lock timeout.
+        user32.SystemParametersInfoW(
+            spi_set, 0, ctypes.c_void_p(int(prev_timeout.value)), spif_sendchange
+        )
+
+        focus_delay = float(self.config.get("keyboard", {}).get("focus_delay_seconds", 0.10))
+        time.sleep(focus_delay)
+        fg_after = int(user32.GetForegroundWindow() or 0)
+        if fg_after == hwnd:
+            return {
+                "focused": True,
+                "foreground_hwnd": fg_after,
+                "attached_thread_input": attached,
+                "method": "setforegroundwindow",
+            }
+
+        # Fallback: a minimize -> restore cycle. The OS itself activates a window
+        # restored from the minimized state, which reliably defeats the
+        # foreground lock when SetForegroundWindow alone is blocked.
+        if self.config.get("keyboard", {}).get("allow_minimize_restore_focus", True):
+            user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+            time.sleep(focus_delay)
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            time.sleep(focus_delay)
+            fg_after = int(user32.GetForegroundWindow() or 0)
+            if fg_after == hwnd:
+                return {
+                    "focused": True,
+                    "foreground_hwnd": fg_after,
+                    "attached_thread_input": attached,
+                    "method": "minimize_restore",
+                }
+
+        return {
+            "focused": False,
+            "reason": "TMNF did not become the foreground window (SetForegroundWindow blocked by Windows)",
+            "foreground_hwnd": fg_after,
+            "target_hwnd": hwnd,
+            "attached_thread_input": attached,
+        }
 
     def _tap_virtual_keys(self, virtual_keys: list[int], purpose: str) -> Dict[str, Any]:
+        """Tap each configured key (down, hold, up) and report full diagnostics.
+
+        The returned dict always carries ``applied``/``purpose``/``virtual_keys``
+        for callers, plus ``focus`` state and a per-event ``events`` log holding
+        key name, vk, scan code, SendInput return value and GetLastError().
+        """
         if not _is_windows():
             return {"applied": False, "reason": "not running on Windows", "purpose": purpose}
+
         keyboard_config = self.config.get("keyboard", {})
+        focus_state: Dict[str, Any] = {
+            "required": bool(keyboard_config.get("focus_before_input", True)),
+            "focused": None,
+        }
+
         if keyboard_config.get("require_window", True):
             self.window_info = self._detect_game_window()
             if self.window_info is None:
-                return {"applied": False, "reason": "game window not found", "purpose": purpose}
-        if keyboard_config.get("focus_before_input", True):
+                return {
+                    "applied": False,
+                    "reason": "game window not found",
+                    "purpose": purpose,
+                    "window_found": False,
+                    "focus": focus_state,
+                }
+
+        if focus_state["required"]:
             focus_result = self._focus_game_window()
-            if not focus_result.get("focused"):
-                return {"applied": False, "reason": focus_result.get("reason"), "purpose": purpose}
+            focus_state.update(focus_result)
+            focus_state["focused"] = bool(focus_result.get("focused"))
+            if not focus_state["focused"]:
+                return {
+                    "applied": False,
+                    "reason": focus_result.get("reason", "focus failed"),
+                    "purpose": purpose,
+                    "window_found": self.window_info is not None,
+                    "focus": focus_state,
+                }
+        else:
+            focus_state["focused"] = self._window_has_focus()
 
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        delay = float(keyboard_config.get("tap_delay_seconds", 0.04))
+        method = str(keyboard_config.get("method", "sendinput"))
+        use_scancode = bool(keyboard_config.get("use_scancode", True))
+        hold = float(keyboard_config.get("tap_delay_seconds", 0.04))
+        user32 = _win_user32()
+
+        events: list[Dict[str, Any]] = []
+        applied = True
+        fail_reason: Optional[str] = None
         for virtual_key in virtual_keys:
-            if not self._send_virtual_key(user32, int(virtual_key), key_up=False):
-                return {"applied": False, "reason": f"SendInput key down failed for {virtual_key}", "purpose": purpose}
-            time.sleep(delay)
-            if not self._send_virtual_key(user32, int(virtual_key), key_up=True):
-                return {"applied": False, "reason": f"SendInput key up failed for {virtual_key}", "purpose": purpose}
-        return {"applied": True, "virtual_keys": virtual_keys, "purpose": purpose}
+            vk = int(virtual_key)
+            down = _win_send_key(user32, vk, key_up=False, use_scancode=use_scancode, method=method)
+            events.append(down)
+            if not down["ok"]:
+                applied = False
+                fail_reason = (
+                    f"key down failed for {vk} ({down['name']}): method={method} "
+                    f"return={down.get('sendinput_return')} GetLastError={down.get('last_error')}"
+                )
+                break
+            time.sleep(hold)
+            up = _win_send_key(user32, vk, key_up=True, use_scancode=use_scancode, method=method)
+            events.append(up)
+            if not up["ok"]:
+                applied = False
+                fail_reason = (
+                    f"key up failed for {vk} ({up['name']}): method={method} "
+                    f"return={up.get('sendinput_return')} GetLastError={up.get('last_error')}"
+                )
+                break
 
-    def _send_virtual_key(self, user32: Any, virtual_key: int, key_up: bool) -> bool:
-        input_keyboard = 1
-        keyeventf_keyup = 0x0002
-
-        class KEYBDINPUT(ctypes.Structure):
-            _fields_ = [
-                ("wVk", wintypes.WORD),
-                ("wScan", wintypes.WORD),
-                ("dwFlags", wintypes.DWORD),
-                ("time", wintypes.DWORD),
-                ("dwExtraInfo", ctypes.c_void_p),
-            ]
-
-        class INPUTUNION(ctypes.Union):
-            _fields_ = [("ki", KEYBDINPUT)]
-
-        class INPUT(ctypes.Structure):
-            _fields_ = [("type", wintypes.DWORD), ("union", INPUTUNION)]
-
-        flags = keyeventf_keyup if key_up else 0
-        input_event = INPUT(
-            type=input_keyboard,
-            union=INPUTUNION(ki=KEYBDINPUT(virtual_key, 0, flags, 0, None)),
-        )
-        sent = user32.SendInput(1, ctypes.byref(input_event), ctypes.sizeof(INPUT))
-        return sent == 1
+        result: Dict[str, Any] = {
+            "applied": applied,
+            "purpose": purpose,
+            "virtual_keys": [int(v) for v in virtual_keys],
+            "window_found": self.window_info is not None,
+            "focus": focus_state,
+            "method": method,
+            "use_scancode": use_scancode,
+            "events": events,
+        }
+        if not applied:
+            result["reason"] = fail_reason
+        return result
 
     def _capture_screen_stats(self) -> Dict[str, Any]:
         screen_config = self.config.get("screen_capture", {})

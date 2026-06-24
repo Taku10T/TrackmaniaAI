@@ -24,6 +24,13 @@ env:
         focus_delay_seconds: 0.10
         tap_delay_seconds: 0.04
         steer_deadzone: 0.05
+        # method: "sendinput" (default, recommended) or "keybd_event"
+        #   (experimental Win32 fallback). Both inject hardware scan codes when
+        #   use_scancode is true, which TMNF's DirectInput keyboard requires.
+        method: sendinput
+        use_scancode: true
+        # virtual_keys are Windows VK codes: 38=VK_UP, 40=VK_DOWN, 37=VK_LEFT,
+        # 39=VK_RIGHT. Scan codes are derived from these via MapVirtualKeyW.
         virtual_keys:
           throttle: 38
           brake: 40

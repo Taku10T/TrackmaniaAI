@@ -121,6 +121,23 @@ python windows_backend_probe.py --backend windows_screen_keyboard --enable-reset
 
 `113` is an example virtual-key code, not a confirmed TMNF reset key.
 
+## Live Input Verification (windows_screen_keyboard)
+
+After TMNF is open, verify Win32 keyboard injection one control at a time. This
+focuses the TMNF window, then sends short throttle/left/right/brake presses and
+prints the key name, virtual-key, scan code, `SendInput` return value,
+`GetLastError`, and focus state for each:
+
+```powershell
+python verify_input.py                 # auto-focus, scan-code SendInput (default)
+python verify_input.py --observe       # also print a weak visual frame-delta heuristic
+python verify_input.py --manual-focus 5  # don't force focus; click TMNF yourself within 5s
+python verify_input.py --method keybd_event  # experimental legacy fallback path
+```
+
+`applied=True` means `SendInput` accepted the event into the focused TMNF
+window; confirm the car actually responds by watching the game.
+
 ## Config Examples
 
 macOS local helper:
