@@ -195,6 +195,46 @@ Honesty notes:
   progress. This script never asserts track completion.
 - Logs are written per tick to `logs/rule_driver/*.jsonl`.
 
+## Reset / Retry + Live Stuck-Recovery Verification
+
+`reset_retry_driver.py` adds a conservative escalation state machine on top of
+the rule-based driver and logs the full event chain:
+
+```
+driving (cruise/cautious/steer)
+  -> stuck_detected        (robust no-progress timer: frame_delta < motion_eps for N s)
+  -> recovery_entered      (reverse + turn; alternates direction each cycle)
+  -> recovery_succeeded    (motion resumed)                          OR
+  -> recovery_failed + reset_triggered + reset_injection            (after reset_timeout)
+  -> back to driving
+```
+
+Configurable thresholds: `--no-progress-time`, `--recovery-duration`,
+`--reset-timeout`, `--motion-eps`.
+
+```powershell
+# Dry run: validate the whole chain logic, no keys sent
+python reset_retry_driver.py --no-input --force-stuck-after 2 --duration 9
+
+# Live: recovery keys (reverse+turn) injected for real; reset key is SKIPPED unless confirmed
+python reset_retry_driver.py --force-stuck-after 3 --duration 10
+
+# Live with reset key actually injected (provide the verified TMNF restart key):
+python reset_retry_driver.py --force-stuck-after 2 --reset-timeout 3 --confirm-reset --reset-vk 0x0D --duration 7
+```
+
+Honesty / safety:
+- `--force-stuck-after T` is a **test trigger** that declares "stuck" at T
+  seconds so the chain can be exercised live even when the car keeps moving.
+  Forced events are labeled `(forced)` in the output; a natural stuck only
+  occurs when motion is genuinely absent.
+- The reset key is **UNCONFIRMED**. It is only injected with `--confirm-reset`
+  (default `0x0D` = Enter); pass the real TMNF "restart" key via `--reset-vk`.
+- The script reports what it **injected** and what the frame heuristics showed.
+  It does **not** assert that the car un-stuck or that the race actually
+  restarted — confirm that by watching the game.
+- Logs: `logs/reset_retry/*.jsonl` plus a printed event chain.
+
 ## Config Examples
 
 macOS local helper:
