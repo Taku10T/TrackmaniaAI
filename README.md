@@ -235,6 +235,44 @@ Honesty / safety:
   restarted — confirm that by watching the game.
 - Logs: `logs/reset_retry/*.jsonl` plus a printed event chain.
 
+## Completion-Oriented Driver + Lightweight Attempt Memory
+
+`completion_driver.py` is the first completion-oriented controller: a
+conservative, inspectable, rule-based driver (NO RL, NO learned policy) that
+tries to survive a lap rather than go fast. It adds, on top of the rule-based /
+reset-retry drivers:
+
+- **steering de-bias** (running EWMA seeded from memory) to cancel the observed
+  one-sided steering bias; **smaller steering cap**, **rate limiting**, and
+  **hold-time decay** so it never holds a big steer too long;
+- **throttle that scales down** with steering magnitude (slow into corners) and
+  with high frame-delta (slow when uncertain);
+- **reset/retry capped** by `--max-resets` to prevent infinite bad loops;
+- **lightweight attempt memory** (`logs/completion/attempt_memory.json`): it
+  records where stuck/reset events happened (by time since attempt start) and
+  becomes more cautious near those moments on later attempts. Time is a *weak*
+  proxy for track position — only valid if each attempt starts from the same
+  place.
+
+Run repeated attempts (memory accumulates across attempts and across runs):
+
+```powershell
+python completion_driver.py --no-input --attempts 2 --duration 10   # dry: logic + memory, no driving
+python completion_driver.py --attempts 3 --duration 25               # live: 3 attempts, reset between
+python completion_driver.py --attempts 1 --duration 20 --no-reset-between
+python completion_driver.py --attempts 5 --duration 25 --max-resets 2  # cap resets per attempt
+```
+
+Between attempts the track is restarted with the reset key (`--reset-vk`,
+default `0x0D`/Enter, confirmed live). Inspect `logs/completion/*.jsonl` (per
+tick: raw vs shaped steer, debias, caution, mode, events) and
+`attempt_memory.json` (per-attempt stuck/reset events, steer bias, failure
+reason).
+
+Honesty: this never claims a lap was completed. There is **no verified progress
+or position signal** (only a frame-delta motion proxy), so it cannot measure
+lap progress; each attempt logs a `failure_reason` and the standing limitation.
+
 ## Config Examples
 
 macOS local helper:
