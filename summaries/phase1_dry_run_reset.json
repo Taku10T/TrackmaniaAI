@@ -1,0 +1,43 @@
+{
+  "track_id": "phase1_dry_run_reset",
+  "attempts": [
+    {
+      "attempt": 1,
+      "progress": 0.4275000000000001,
+      "risky_events": [],
+      "action": {
+        "throttle": 0.3,
+        "steer": 0.05,
+        "brake": 0.0,
+        "recover": false
+      }
+    },
+    {
+      "attempt": 2,
+      "progress": 0.6226224910860529,
+      "risky_events": [],
+      "action": {
+        "throttle": 0.45,
+        "steer": 0.05,
+        "brake": 0.0,
+        "recover": false
+      }
+    },
+    {
+      "attempt": 3,
+      "progress": 0.48637168701506944,
+      "risky_events": [],
+      "action": {
+        "throttle": 0.3495638939844822,
+        "steer": 0.04,
+        "brake": 0.0,
+        "recover": false
+      }
+    }
+  ],
+  "memory_summary": {
+    "attempt_count": 3,
+    "best_progress": 0.6226224910860529,
+    "risky_zone_count": 0
+  }
+}

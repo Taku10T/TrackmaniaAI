@@ -1,0 +1,141 @@
+project_name: TrackmaniaAI
+python_version: "3.11"
+mode: dry_run
+backend: dry_run
+integration_basis: TMAI / TMInterface-style
+
+runtime:
+  development_os: macos
+  production_os: windows
+  default_backend: dry_run
+  production_primary_backend: windows_tminterface
+  production_fallback_backend: windows_screen_keyboard
+  local_development_probe_backend: macos_probe
+
+notes:
+  tmnf: "Target game is TrackMania Nations Forever, not Trackmania 2020."
+  deployment: "macOS is for editing/probing only. The bot runtime target is Windows."
+  telemetry: "No unsupported TMNF telemetry or APIs are assumed."
+  fallback: "When direct telemetry is unavailable, use screen capture, input injection, and progress/stuck heuristics."
+
+paths:
+  logs_dir: logs
+  summaries_dir: summaries
+  memory_dir: memory
+  artifacts_dir: artifacts
+
+env:
+  backend: dry_run
+  backends:
+    dry_run:
+      progress_per_throttle: 0.075
+      min_progress_delta: 0.001
+      stuck_after_ticks: 12
+      completion_progress: 0.95
+
+    windows_tminterface:
+      require_windows: true
+      adapter:
+        module: null
+        class_name: null
+        factory: null
+      assumptions:
+        - "Runs on the Windows TMNF runtime machine."
+        - "A verified TMNF-compatible TMInterface/TMAI client adapter is installed separately."
+        - "The adapter implements this repo's backend contract: connect, get_observation/capture_observation, apply_action/send_action, reset_attempt, detect_progress/infer_progress, and optionally detect_stuck."
+      unverified: true
+
+    windows_screen_keyboard:
+      window:
+        title_keywords:
+          - TrackMania Nations Forever
+          - TMNF
+          - Nations Forever
+          - TmForever
+      screen_capture:
+        enabled: true
+        require_window: true
+        bbox: null
+        sample_size: [64, 36]
+        save_debug_frame: false
+        debug_dir: logs/live_probe
+      input:
+        device: keyboard
+      keyboard:
+        enabled: false
+        require_window: true
+        focus_before_input: true
+        focus_delay_seconds: 0.10
+        tap_delay_seconds: 0.04
+        steer_deadzone: 0.05
+        virtual_keys:
+          throttle: 38
+          brake: 40
+          left: 37
+          right: 39
+      reset:
+        enabled: false
+        virtual_keys: []
+      progress:
+        frame_delta_threshold: 2.0
+        event_progress_increment: 0.01
+        stuck_after_seconds: 4.0
+        drive_threshold: 0.05
+
+    macos_probe:
+      osascript_timeout_seconds: 3.0
+      window:
+        title_keywords:
+          - TrackMania Nations Forever
+          - TMNF
+          - Nations Forever
+          - TmForever
+      screen_capture:
+        enabled: true
+        require_window: true
+        bbox: null
+        sample_size: [64, 36]
+        save_debug_frame: false
+        debug_dir: logs/live_probe
+      keyboard:
+        enabled: false
+        require_window: true
+        focus_before_input: true
+        focus_delay_seconds: 0.15
+        tap_delay_seconds: 0.04
+        steer_deadzone: 0.05
+        key_codes:
+          throttle: 126
+          brake: 125
+          left: 123
+          right: 124
+      reset:
+        enabled: false
+        key_codes: []
+      progress:
+        frame_delta_threshold: 2.0
+        event_progress_increment: 0.01
+        stuck_after_seconds: 4.0
+        drive_threshold: 0.05
+
+training:
+  attempts_per_run: 3
+  max_steps_per_attempt: 20
+  cautious_speed: 0.30
+  risky_speed: 0.45
+  conservative_speed: 0.35
+  artifact_path: artifacts/policy_model.json
+
+inference:
+  attempt_1_policy: cautious
+  attempt_2_policy: memory-guided
+  attempt_3_policy: conservative
+
+safety:
+  high_risk_threshold: 0.5
+  repeat_attempt_risk_threshold: 0.3
+
+watchdog:
+  enabled: true
+  heartbeat_seconds: 10
+  max_idle_seconds: 30

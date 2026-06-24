@@ -1,0 +1,26 @@
+{
+  "track_id": "phase1_dry_run_reset",
+  "attempts": [
+    {
+      "attempt": 1,
+      "progress": 0.4275000000000001,
+      "risky_events": []
+    },
+    {
+      "attempt": 2,
+      "progress": 0.6226224910860529,
+      "risky_events": []
+    },
+    {
+      "attempt": 3,
+      "progress": 0.48637168701506944,
+      "risky_events": []
+    }
+  ],
+  "risky_zones": [],
+  "summary": {
+    "attempt_count": 3,
+    "best_progress": 0.6226224910860529,
+    "risky_zone_count": 0
+  }
+}

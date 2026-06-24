@@ -1,0 +1,5 @@
+{
+  "policy_type": "heuristic",
+  "description": "Simple safety-first baseline policy",
+  "training_complete": true
+}

@@ -1,0 +1,26 @@
+{
+  "track_id": "demo_track",
+  "attempts": [
+    {
+      "attempt": 1,
+      "progress": 1.0,
+      "risky_events": []
+    },
+    {
+      "attempt": 2,
+      "progress": 1.0,
+      "risky_events": []
+    },
+    {
+      "attempt": 3,
+      "progress": 1.0,
+      "risky_events": []
+    }
+  ],
+  "risky_zones": [],
+  "summary": {
+    "attempt_count": 3,
+    "best_progress": 1.0,
+    "risky_zone_count": 0
+  }
+}

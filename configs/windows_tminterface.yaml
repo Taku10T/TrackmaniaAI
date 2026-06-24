@@ -1,0 +1,14 @@
+env:
+  backend: windows_tminterface
+  backends:
+    windows_tminterface:
+      require_windows: true
+      adapter:
+        module: null
+        class_name: null
+        factory: null
+      assumptions:
+        - "Runs on the Windows TMNF runtime machine."
+        - "A verified TMNF-compatible TMInterface/TMAI client adapter is installed separately."
+        - "The adapter implements this repo's backend contract."
+      unverified: true

@@ -1,0 +1,39 @@
+env:
+  backend: windows_screen_keyboard
+  backends:
+    windows_screen_keyboard:
+      window:
+        title_keywords:
+          - TrackMania Nations Forever
+          - TMNF
+          - Nations Forever
+          - TmForever
+      screen_capture:
+        enabled: true
+        require_window: true
+        bbox: null
+        sample_size: [64, 36]
+        save_debug_frame: true
+        debug_dir: logs/live_probe
+      input:
+        device: keyboard
+      keyboard:
+        enabled: false
+        require_window: true
+        focus_before_input: true
+        focus_delay_seconds: 0.10
+        tap_delay_seconds: 0.04
+        steer_deadzone: 0.05
+        virtual_keys:
+          throttle: 38
+          brake: 40
+          left: 37
+          right: 39
+      reset:
+        enabled: false
+        virtual_keys: []
+      progress:
+        frame_delta_threshold: 2.0
+        event_progress_increment: 0.01
+        stuck_after_seconds: 4.0
+        drive_threshold: 0.05

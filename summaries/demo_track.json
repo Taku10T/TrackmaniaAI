@@ -1,0 +1,43 @@
+{
+  "track_id": "demo_track",
+  "attempts": [
+    {
+      "attempt": 1,
+      "progress": 1.0,
+      "risky_events": [],
+      "action": {
+        "throttle": 0.3,
+        "steer": 0.05,
+        "brake": 0.0,
+        "recover": false
+      }
+    },
+    {
+      "attempt": 2,
+      "progress": 1.0,
+      "risky_events": [],
+      "action": {
+        "throttle": 0.45,
+        "steer": 0.05,
+        "brake": 0.0,
+        "recover": false
+      }
+    },
+    {
+      "attempt": 3,
+      "progress": 1.0,
+      "risky_events": [],
+      "action": {
+        "throttle": 0.35,
+        "steer": 0.04,
+        "brake": 0.0,
+        "recover": false
+      }
+    }
+  ],
+  "memory_summary": {
+    "attempt_count": 3,
+    "best_progress": 1.0,
+    "risky_zone_count": 0
+  }
+}

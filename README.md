@@ -1,0 +1,204 @@
+# TrackMania Nations Forever AI Driver
+
+Safety-first AI driver skeleton for TrackMania Nations Forever (TMNF). This is
+not a Trackmania 2020 project.
+
+Deployment correction: this repo is edited on macOS, but the bot is expected to
+run on Windows. Windows is the source of truth for live integration design.
+macOS support is only a local development probe.
+
+## Backend Strategy
+
+Backends are explicit:
+
+- `dry_run`: cross-platform safe test backend. It simulates progress only for
+  tests and local orchestration checks.
+- `windows_tminterface`: primary production target for TMNF on Windows. This is
+  an adapter boundary for a verified TMInterface/TMAI-style client. It does not
+  invent any undocumented TMNF API.
+- `windows_screen_keyboard`: Windows fallback live backend using Win32 window
+  detection, Pillow screenshot capture, keyboard input injection, manual or
+  semi-automated reset, and visual progress/stuck heuristics.
+- `macos_probe`: optional local macOS helper using System Events and Pillow. It
+  is not the production runtime path.
+
+Default `config.yaml` remains safe:
+
+```yaml
+env:
+  backend: dry_run
+```
+
+Production intent:
+
+```yaml
+runtime:
+  production_os: windows
+  production_primary_backend: windows_tminterface
+  production_fallback_backend: windows_screen_keyboard
+```
+
+## Python Version
+
+Target project version:
+
+```text
+Python 3.11.x
+```
+
+The current local venv was recreated with Python `3.11.15`.
+
+Pinned dependencies:
+
+```text
+numpy==2.1.3
+opencv-python==4.10.0.84
+Pillow==11.0.0
+PyYAML==6.0.2
+```
+
+## macOS Development Setup
+
+macOS is for editing, unit tests, dry-run checks, and optional visual probing.
+
+```bash
+cd /Users/taku/TrackmaniaAI
+/opt/homebrew/bin/python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python -m unittest discover -s tests
+```
+
+Optional macOS probe:
+
+```bash
+python live_backend_probe.py --save-debug-frame
+```
+
+This uses the `macos_probe` backend. It does not validate Windows runtime
+control.
+
+## Windows Runtime Setup
+
+On the Windows TMNF machine:
+
+```powershell
+cd C:\path\to\TrackmaniaAI
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+python -m unittest discover -s tests
+```
+
+Primary backend probe:
+
+```powershell
+python windows_backend_probe.py --backend windows_tminterface
+```
+
+Expected current result until a real adapter is configured: explicit
+`NotImplementedError` explaining that `adapter.module` is missing.
+
+Fallback backend read-only probe:
+
+```powershell
+python windows_backend_probe.py --backend windows_screen_keyboard --save-debug-frame
+```
+
+Fallback backend with one safe throttle tap after TMNF is open and ready:
+
+```powershell
+python windows_backend_probe.py --backend windows_screen_keyboard --apply-action --strict
+```
+
+Reset is manual by default. Only enable reset injection after confirming the
+correct Windows virtual-key code:
+
+```powershell
+python windows_backend_probe.py --backend windows_screen_keyboard --enable-reset-key --reset-virtual-key 113
+```
+
+`113` is an example virtual-key code, not a confirmed TMNF reset key.
+
+## Config Examples
+
+macOS local helper:
+
+```bash
+configs/macos_probe.yaml
+```
+
+Windows primary TMInterface/TMAI boundary:
+
+```bash
+configs/windows_tminterface.yaml
+```
+
+Windows fallback screen/keyboard backend:
+
+```bash
+configs/windows_screen_keyboard.yaml
+```
+
+The main `config.yaml` includes all three backend sections under
+`env.backends`.
+
+## TMInterface Adapter Boundary
+
+`windows_tminterface` expects a project-local adapter module configured like:
+
+```yaml
+env:
+  backend: windows_tminterface
+  backends:
+    windows_tminterface:
+      adapter:
+        module: your_adapter_module
+        class_name: YourAdapterClass
+```
+
+The adapter must implement this repo's contract:
+
+- `connect()`
+- `get_observation()` or `capture_observation()`
+- `apply_action(action)` or `send_action(action)`
+- `reset_attempt(attempt)`
+- `detect_progress()` or `infer_progress()`
+- optional `detect_stuck()`
+
+This is the boundary between this repo and a verified TMNF
+TMInterface/TMAI-style implementation. It is not a claim about any external
+package API.
+
+## File-By-File Simulation Audit
+
+- `env_wrapper.py`
+  - `DryRunBackend`: simulated, cross-platform test backend.
+  - `WindowsTMInterfaceBackend`: primary Windows adapter boundary; unverified
+    until an adapter is provided and tested on Windows.
+  - `WindowsScreenKeyboardBackend`: practical Windows fallback; unverified
+    until tested against a real TMNF window.
+  - `MacOSProbeBackend`: local macOS probe only.
+- `live_backend_probe.py`: macOS helper only.
+- `windows_backend_probe.py`: Windows runtime verification helper.
+- `observation_encoder.py`: heuristic feature derivation.
+- `policy_model.py`: heuristic policy only; no training expansion in this phase.
+- `memory_mapper.py`: real JSON persistence; observation quality depends on the
+  backend.
+- `safety_controller.py`: heuristic action adjustment.
+- `recovery_controller.py`: heuristic recovery action generation.
+- `attempt_manager.py`: orchestration layer; defaults remain `dry_run`.
+- `train_generalist.py`: artifact-writing stub, not real training.
+- `evaluate_unseen_track.py`: CLI wrapper around `AttemptManager`.
+- `watchdog_runner.py`: heartbeat file writer.
+
+## Current Limitations
+
+- TODO: verify or implement a real TMNF TMInterface/TMAI adapter on Windows.
+- TODO: run `windows_screen_keyboard` against an actual TMNF window.
+- TODO: confirm Windows keyboard/reset behavior before enabling automated reset.
+- TODO: replace visual progress heuristics with checkpoint/OCR or verified
+  telemetry.
+- TODO: add gamepad injection only after choosing and testing a Windows virtual
+  gamepad stack.
