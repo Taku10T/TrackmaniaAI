@@ -163,6 +163,38 @@ Notes:
 - Each JSONL record holds: timestamp, action, held/desired keys, focus state,
   key-event result, frame delta, and the heuristic progress/stuck signals.
 
+## Rule-Based Safe Driver (conservative, no learning)
+
+`rule_based_driver.py` is the thinnest rule-based controller on top of the live
+loop. It is conservative and completion-oriented, **not** a fast or learned
+driver. Behavior:
+
+- drive forward at a modest cruise throttle by default;
+- ease throttle (`cautious` mode) when the frame-delta / risk heuristic spikes;
+- small steering corrections from a crude left/right brightness heuristic
+  (opt-out with `--no-vision-steer`);
+- a brief, fixed `recovery` (release throttle, brake/reverse, turn) when the
+  visual stuck heuristic fires, then resume.
+
+It reuses earlier verified pieces unchanged: the backend (window/screenshot/
+focus/heuristics), `live_drive_loop.KeyHolder` + F12 stop key, and the existing
+`observation_encoder` / `safety_controller` / `recovery_controller` helpers.
+
+```powershell
+python rule_based_driver.py --no-input --duration 6        # policy + logs, no driving (safe)
+python rule_based_driver.py --duration 8                    # drive: cruise + vision-steer + recovery
+python rule_based_driver.py --no-vision-steer --duration 8  # drive straight + recovery only
+python rule_based_driver.py --steer-sign -1 --duration 8    # flip steering polarity if it turns the wrong way
+python rule_based_driver.py --cruise-throttle 0.6 --duration 10
+```
+
+Honesty notes:
+- The steering heuristic is **crude and not validated** to keep the car on
+  track; its correct polarity is track-dependent (`--steer-sign`).
+- `progress_heuristic` in the logs is a visual motion proxy, **not** real track
+  progress. This script never asserts track completion.
+- Logs are written per tick to `logs/rule_driver/*.jsonl`.
+
 ## Config Examples
 
 macOS local helper:
